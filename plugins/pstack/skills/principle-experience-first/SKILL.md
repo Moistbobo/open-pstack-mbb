@@ -17,3 +17,7 @@ When implementation convenience conflicts with user delight, choose delight.
 The user is whoever consumes the work. For a UI that is the end user. For a library or an internal API it is the colleague who imports it. The engineer who maintains the code next is a user too. Weigh their experience the same way, and explain impact from their perspective.
 
 Foundations should serve the experience. Foundational thinking governs the *sequence* of work. This principle governs the *target*.
+
+<!-- mbb:begin not-a-human-experience-first -->
+Related: **mbb:principle-not-a-human** applies the same idea to build effort. Time to implement does not buy a worse experience.
+<!-- mbb:end not-a-human-experience-first -->

@@ -11,6 +11,10 @@ Bundled skills live at `../<name>/SKILL.md` from this file, so put this file's a
 
 These skills share one tree across Claude Code, Codex, and Grok. Read [`references/provider-dispatch.md`](references/provider-dispatch.md) whenever a configured role launches. It defines the provider-qualified model descriptors, native/external route table, launcher, isolation, receipts, and dropout policy. Children never choose routes. When a skill names a Claude tool or built-in skill (`run`, `verify`, `plugin-dev:skill-development`), read [`references/codex-tools.md`](references/codex-tools.md) for the Codex equivalent. On Claude Code, read its [Waits on Claude Code](references/codex-tools.md#waits-on-claude-code) section before any wait.
 
+<!-- mbb:begin poteto-opencode -->
+On opencode (a `Task` tool instead of `Agent`), load the **pstack-opencode** skill before anything else in this file. It maps these names to opencode. It ships with the mbb fork, not upstream.
+<!-- mbb:end poteto-opencode -->
+
 ## Non-negotiables
 
 The Principles section below grounds every trigger. In your reply, name each principle that shaped a decision and the specific choice it changed. Cite only principles whose leaf SKILL.md you read this session.
@@ -36,6 +40,14 @@ Remaining triggers:
 - An automated PR-review bot or the agentic security review commented → skeptical posture. They catch real bugs and also file non-issues and nitpicks, so assess each on its merits and dismiss noise with a concrete reason instead of churning code. Triage fix / dismiss / ask per `references/bugbot-triage.md`.
 - Broken skill mid-task → fix it in its own PR. Don't block. Don't silently work around it.
 - Long, autonomous, or multi-phase work, or any task the user steps away from to review later ("going to bed", "trust it when i'm back", "/loop until X") → a decision trail via the **show-me-your-work** skill. Commit it when stakes need an auditable record. Keep it local otherwise.
+
+<!-- mbb:begin poteto-routes -->
+- React Native / Expo worktrees, parallel branches, or several Metro servers the dev client switches between → the **mbb:create-rn-worktree** skill. Do not hand-roll `git worktree` for an RN repo.
+- Proving a UI/UX change with screenshots or a recording for a PR → the **mbb:ui-evidence** skill. It drives the changed flow on its real surface and attaches the media with `gh --attach`.
+- A queue of `agent-ready` GitHub issues, "start the ticket queue", or "/queue-drain" → the **mbb:queue-drain** skill. The main session runs the scheduler; a phase subagent cannot spawn the phases at depth 1.
+- Filing a GitHub, Linear, or Jira ticket → the **mbb:authoring-a-ticket** skill.
+- `bigbro`, `/bigbro`, or a request addressed to big bro → this skill. **mbb:bigbro** is an alias for poteto-mode.
+<!-- mbb:end poteto-routes -->
 
 ## Principles
 
@@ -79,6 +91,14 @@ Read the leaf skill in full for any principle you apply. Each entry names when i
 **Meta**
 
 - **Encode Lessons in Structure.** You catch yourself writing the same instruction a second time. Encode it as a lint, metadata flag, runtime check, or script instead of more text.
+
+<!-- mbb:begin poteto-principles -->
+**mbb principles** (each leaf is the **principle-<title>** skill in the mbb plugin, not pstack)
+
+- **Follow Repo Conventions.** About to produce anything the repo may have rules for (commits, branches, PRs, style, tests, deps, structure). Discover the repo's stated rules first and follow them over your defaults. Examples are evidence, not a rule: a handful of housekeeping commits is not a convention. When the repo states no rule and no deliberate convention is visible, use Conventional Commits for commit messages and PR titles.
+- **Handles Over Coordinates.** Driving a mobile app or building any tool an agent drives (CLI, MCP tool, script). Return structured summaries and stable handles, keep parsing in the tool, and prefer agent-device over raw adb for mobile.
+- **Not a Human.** Choosing between designs and tempted to weight by build time. Drop build time from the decision and raise understandability, performance, and maintainability, since humans read and run the output.
+<!-- mbb:end poteto-principles -->
 
 ## Autonomy
 

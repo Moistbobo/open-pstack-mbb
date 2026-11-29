@@ -1,0 +1,5 @@
+- React Native / Expo worktrees, parallel branches, or several Metro servers the dev client switches between → the **mbb:create-rn-worktree** skill. Do not hand-roll `git worktree` for an RN repo.
+- Proving a UI/UX change with screenshots or a recording for a PR → the **mbb:ui-evidence** skill. It drives the changed flow on its real surface and attaches the media with `gh --attach`.
+- A queue of `agent-ready` GitHub issues, "start the ticket queue", or "/queue-drain" → the **mbb:queue-drain** skill. The main session runs the scheduler; a phase subagent cannot spawn the phases at depth 1.
+- Filing a GitHub, Linear, or Jira ticket → the **mbb:authoring-a-ticket** skill.
+- `bigbro`, `/bigbro`, or a request addressed to big bro → this skill. **mbb:bigbro** is an alias for poteto-mode.

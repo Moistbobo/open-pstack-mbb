@@ -1,0 +1,20 @@
+{
+  "name": "mbb",
+  "version": "0.1.0",
+  "description": "Personal skills layered on open-pstack. Tool names resolve via pstack's skills/poteto-mode/references/codex-tools.md.",
+  "author": {
+    "name": "Moistbobo"
+  },
+  "homepage": "https://github.com/Moistbobo/open-pstack-mbb",
+  "repository": "https://github.com/Moistbobo/open-pstack-mbb",
+  "license": "MIT",
+  "keywords": ["pstack", "poteto-mode", "overlay"],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "mbb",
+    "shortDescription": "Personal skills layered on open-pstack",
+    "developerName": "Moistbobo",
+    "category": "Developer Tools",
+    "capabilities": ["Interactive", "Read", "Write"]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "mbb",
+  "displayName": "mbb",
+  "version": "0.1.0",
+  "description": "Personal skills layered on open-pstack: ui-evidence, queue-drain, create-rn-worktree, authoring-a-ticket, explain-diff, three extra principles, and the bigbro alias.",
+  "author": {
+    "name": "Moistbobo"
+  },
+  "homepage": "https://github.com/Moistbobo/open-pstack-mbb",
+  "repository": "https://github.com/Moistbobo/open-pstack-mbb",
+  "license": "MIT",
+  "keywords": ["pstack", "poteto-mode", "overlay"]
+}

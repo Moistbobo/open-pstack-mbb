@@ -24,6 +24,21 @@
         "subagents",
         "unslop"
       ]
+    },
+    {
+      "name": "mbb",
+      "source": "./plugins/mbb",
+      "description": "Personal skills layered on open-pstack (Moistbobo fork).",
+      "version": "0.1.0",
+      "author": {
+        "name": "Moistbobo"
+      },
+      "homepage": "https://github.com/Moistbobo/open-pstack-mbb",
+      "license": "MIT",
+      "keywords": [
+        "pstack",
+        "overlay"
+      ]
     }
   ]
 }

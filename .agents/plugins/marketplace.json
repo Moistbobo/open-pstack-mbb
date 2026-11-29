@@ -16,6 +16,19 @@
         "products": ["CODEX"]
       },
       "category": "Developer Tools"
+    },
+    {
+      "name": "mbb",
+      "source": {
+        "source": "local",
+        "path": "./plugins/mbb"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL",
+        "products": ["CODEX"]
+      },
+      "category": "Developer Tools"
     }
   ]
 }

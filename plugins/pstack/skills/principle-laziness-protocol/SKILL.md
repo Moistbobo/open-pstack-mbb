@@ -8,3 +8,7 @@ user-invocable: false
 
 - **Consolidate decisions.** Do not repeat the same choice in several places. Put it behind one source of truth and pass the result as a simple flag.
 - **Minimize the diff.** Make the smallest change that solves the problem. Fewer lines beat "elegant" boilerplate.
+
+<!-- mbb:begin not-a-human-laziness -->
+Related: **mbb:principle-not-a-human** relaxes the clock, not the scope. This protocol still governs diff size and complexity.
+<!-- mbb:end not-a-human-laziness -->
