@@ -1,9 +1,9 @@
 import { type Access, adapter, type ModelRun, type ParseResult, type ProviderMetadata } from "../registry/contract.ts";
-import { BASE_ALLOWLIST, BASE_PREFIXES, effortArgs, finiteNumber, nullableString, object, type JsonObject } from "./shared.ts";
+import { BASE_ALLOWLIST, BASE_PREFIXES, finiteNumber, nullableString, object, type JsonObject } from "./shared.ts";
 
 // The run-owned global config. `"*": "deny"` removes every tool the allow-list does not name from the model's tool
 // list, so task, webfetch, websearch, skill and question are gone, and bash, edit and write too for a reader.
-// Measured with OpenCode 1.19.1.
+// Measured with OpenCode 2.4.2.
 const READS = ["read", "glob", "grep", "list", "todowrite"];
 const WRITES = ["bash", "edit", "write"];
 function lockdown(access: Access) {
@@ -53,7 +53,13 @@ function metadata(stream: readonly JsonObject[]): ProviderMetadata {
       cacheCreationInputTokens: sum((part) => object(tokens(part)?.cache)?.write),
       outputTokens: sum((part) => tokens(part)?.output),
       reasoningTokens: sum((part) => tokens(part)?.reasoning),
-      totalTokens: sum((part) => tokens(part)?.total),
+      totalTokens: sum((part) => finiteNumber(tokens(part)?.total) ?? [
+        tokens(part)?.input,
+        tokens(part)?.output,
+        tokens(part)?.reasoning,
+        object(tokens(part)?.cache)?.read,
+        object(tokens(part)?.cache)?.write,
+      ].reduce<number>((total, value) => total + (finiteNumber(value) ?? 0), 0)),
     },
     costUsd: costs.length === 0 ? null : costs.reduce((total, cost) => total + cost, 0),
   };
@@ -96,19 +102,17 @@ function parse(run: ModelRun): ParseResult {
 export const opencode = adapter({
   id: "opencode",
   executable: "opencode",
-  effortIn: "flag",
+  effortIn: "model-id",
   preflight: {
     // Lists only providers with a usable credential, plus the free OpenCode Zen models.
-    argv: (lane) => ["models", lane.model.split("/")[0]!],
+    argv: () => ["models"],
     retryAfterUnauthenticatedMs: null,
     classify(run, lane) {
       if (!lane.model.includes("/")) return { kind: "unavailable-model" };
-      if (run.exitCode === 0) {
-        return run.stdout.split("\n").some((line) => line.trim() === lane.model)
-          ? { kind: "passed", evidence: `model ${lane.model} listed` }
-          : { kind: "unavailable-model" };
-      }
-      return /^Error: Provider not found:/m.test(run.stderr.replace(ANSI, "")) ? { kind: "unauthenticated" } : { kind: "inconclusive" };
+      if (run.exitCode !== 0) return { kind: "inconclusive" };
+      const listed = run.stdout.split("\n").map((line) => line.replace(ANSI, "").trim());
+      if (listed.includes(lane.model)) return { kind: "passed", evidence: `model ${lane.model} listed` };
+      return listed.some((line) => line.startsWith(`${lane.model.split("/")[0]}/`)) ? { kind: "unavailable-model" } : { kind: "unauthenticated" };
     },
   },
   launch: {
@@ -118,7 +122,8 @@ export const opencode = adapter({
     needsSharedGitDir: () => false,
     argv: (lane) => [
       "run",
-      "--pure",
+      // Without it the run goes through the shared background service, which reads neither the run-owned config nor its environment.
+      "--standalone",
       // A config's default_agent would otherwise pick another agent.
       "--agent",
       "build",
@@ -130,10 +135,9 @@ export const opencode = adapter({
       // An unknown model's stdout is a generic UnknownError; the ERROR log line names the cause.
       "--print-logs",
       "--log-level",
-      "ERROR",
+      "error",
       "-m",
       lane.cliModel,
-      ...effortArgs(lane, ["--variant", lane.effort]),
     ],
   },
   parse: (run) => parse(run),
@@ -165,7 +169,7 @@ export const opencode = adapter({
       "`~/.local/state/opencode/`, `$XDG_CACHE_HOME/opencode/` and `$TMPDIR/opencode/`, which it writes",
     ],
     notes: [
-      "The model is `provider/model`, such as `opencode/deepseek-v4.1-flash-free`. The effort is `--variant <effort>`, omitted for `default`. OpenCode accepts an unknown variant silently, so only a registered family's efforts are checked.",
+      "The model is `provider/model`, such as `opencode/deepseek-v4.1-flash-free`. OpenCode 2 takes the effort as a `#variant` suffix on the model, so the effort is part of the model ID: a registered family lists the full CLI model for each effort, and an unregistered model runs with the `default` effort only. Registered OpenCode Go models, such as `opencode-go/gpt-6-luna`, authenticate through the stored login.",
       "Each lane runs the `build` agent (`--agent build`, because a config's `default_agent` would otherwise pick another agent) with a run-owned config whose `\"*\": \"deny\"` permission removes every tool the config does not allow from the model's tool list. A read-only lane allows `read`, `glob`, `grep`, `list` and `todowrite`. OpenCode's permission policy enforces this, not an OS sandbox.",
       "No OpenCode writer is confined, so a writer needs the model sheet's opt-in (`isolated-write-full-access`); the runner refuses a bounded `isolated-write` lane before launch. An opted-in writer's config also allows `bash`, `edit` and `write`. Measured with OpenCode 1.19.1 on macOS in a linked worktree under the home directory, whose main repository and a sibling directory sat beside it: edits, shell writes and a Python run inside the worktree succeeded. The `external_directory` rule stopped the edit tool outside the worktree except through a symlinked directory, and the shell wrote into the sibling, the main checkout, the main repository's shared `.git`, a home directory, `/tmp` and `$TMPDIR`.",
       "The runner writes that config to `<receipt>.provider/opencode.json` (0600, in a 0700 directory), points `OPENCODE_CONFIG` at it, and sets `XDG_CONFIG_HOME` and `OPENCODE_TEST_HOME` to the directory, so OpenCode reads the run-owned directory in place of the host's `~/.config/opencode/` and `~/.opencode/`. OpenCode 1.19.1 merges `~/.opencode/opencode.json` after `OPENCODE_CONFIG` and imports `~/.opencode/plugins/*.js` even with `--pure`, and it finds that home `.opencode/` through `OPENCODE_TEST_HOME` when set. Measured with a fresh `HOME` whose `.opencode/opencode.json` allowed `bash`, `edit` and `write` and whose `.opencode/plugins/` held a canary plugin: without `OPENCODE_TEST_HOME`, `opencode debug agent build` listed those tools and the canary ran, and neither `OPENCODE_CONFIG_CONTENT` nor `OPENCODE_CONFIG_DIR` changed that; with it, `debug agent build` and `debug config` showed only the lockdown, the canary did not run, and a lane asked to write and edit files changed nothing. Stored logins still come from the real home. `OPENCODE_DISABLE_PROJECT_CONFIG=1` stops the repository's `opencode.json`, `opencode.jsonc`, `.opencode/` agents and commands, and `AGENTS.md` from loading. `OPENCODE_DISABLE_CLAUDE_CODE=1` stops `~/.claude/CLAUDE.md` and `~/.claude/skills`, and `OPENCODE_DISABLE_EXTERNAL_SKILLS=1` stops `~/.agents/skills`. `OPENCODE_DISABLE_AUTOUPDATE=1` and `--pure` turn off updates and external plugins. The built-in `customize-opencode` skill remains, but the `skill` tool is denied.",
@@ -173,11 +177,12 @@ export const opencode = adapter({
       "A stored `wellknown` login (from `opencode providers login <url>`) or an active console organization (from `opencode console login`) makes every OpenCode process, including each lane, fetch remote config and merge it into the lane's configuration. Measured with a fake well-known login and a local server, whose config added an MCP server and a `default_agent`. The console organization fetch is from OpenCode's source and was not measured.",
       "OpenCode 1.19.1 imports a repository's `.opencode/plugins/*.js` from the cwd or a parent up to the git root, even with `--pure` and `OPENCODE_DISABLE_PROJECT_CONFIG=1`. The import runs each module's top-level code; only the plugin's initialization is skipped.",
       "The child environment drops every other `OPENCODE_*` variable, because `OPENCODE_PERMISSION` turns `bash` and `edit` back on and others replace the config or the model catalog. It also drops provider keys such as `OPENROUTER_API_KEY`. A lane authenticates through OpenCode's stored logins (`opencode auth login`, kept in `~/.local/share/opencode/auth.json`), or uses a free OpenCode Zen model, which needs no login.",
-      "The preflight runs `opencode models <provider>`, where `<provider>` is the model's part before the first `/`. It passes when it exits 0 and one line equals the model. `Error: Provider not found:` with a nonzero exit is `unauthenticated`/77. Exit 0 without the model line is `unavailable-model`/69, and so is a model with no `/`. Any other output is `child-failed`/70.",
+      "The preflight runs `opencode models`, which OpenCode 2 no longer filters by provider. It passes when it exits 0 and one line equals the model. Exit 0 with no line for the model's provider, the part before the first `/`, is `unauthenticated`/77, because the list holds only providers with a credential. Exit 0 with that provider's lines but not the model is `unavailable-model`/69, and so is a model with no `/`. Any other output is `child-failed`/70.",
       "The lane passes `--title pstack-lane`, because without a title OpenCode calls a second model to name the session. The prompt goes on stdin.",
       "The reply, session ID, token usage and cost come from the `--format json` event stream on stdout. A lane is complete only when the last `step_finish` has reason `stop` and a `text` event follows the last `step_start`; the reply is those texts in order. Usage and cost are summed over every `step_finish`. An `error` event is `child-failed`/70. For an unknown model that event says only `UnknownError`, and `--print-logs --log-level ERROR` puts its `ProviderModelNotFoundError` cause on stderr, which the receipt keeps. A final `step_finish` with reason `tool-calls` is a permission prompt that headless OpenCode auto-rejected at exit 0, and is `child-failed`/70. Exit 130 or 143 after a signal is `cancelled`/130.",
       "No event names the served model, so the model proof is the pinned argv (`pinned-argv`).",
       "Sessions stay in the local session database. The config turns sharing off, and OpenCode 1.19.1 keeps no server-side session record.",
+      "OpenCode 2.4.2 runs a lane through a shared background service unless it gets `--standalone`, and that service reads neither the lane's config nor its environment, so every lane passes `--standalone`. The lane also passes `--log-level error`, since 2.4.2 accepts only lowercase levels, and no `--pure`, which 2.4.2 does not have. Measured with OpenCode 2.4.2 on macOS with the run-owned config: a read-only lane asked to write a file listed only `glob`, `grep` and `read`, wrote nothing, and ended with a `step_finish` of reason `stop`. The statements above about project plugins, managed config and home directories were measured with OpenCode 1.19.1 and were not repeated on 2.4.2.",
     ],
   },
 });

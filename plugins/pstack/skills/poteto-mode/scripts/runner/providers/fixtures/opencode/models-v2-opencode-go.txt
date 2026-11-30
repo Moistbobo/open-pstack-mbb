@@ -1,0 +1,7 @@
+opencode-go/deepseek-v4.1-flash
+opencode-go/glm-5.3-flash
+opencode-go/gpt-6-luna
+opencode-go/qwen3.8-flash
+opencode/big-pickle
+opencode/deepseek-v4.1-flash-free
+opencode/nemotron-3.5-lightning-free

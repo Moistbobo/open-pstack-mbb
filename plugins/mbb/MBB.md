@@ -41,11 +41,7 @@ Other upstream-owned files this fork edits (resolve these by hand on conflict):
 
 ## Updating from upstream
 
-```sh
-scripts/mbb-sync.sh
-```
-
-If a patched file conflicts, take upstream's side and reapply: `git checkout --theirs <file> && python3 scripts/mbb-patch.py apply && git add <file>`. If `apply` says an anchor is missing, upstream moved the section: pick a new anchor in `patches.json`. After the merge, bump `version` in `plugins/mbb/.claude-plugin/plugin.json` and the mbb marketplace entry only when mbb content changed. Claude Code uses those versions to decide whether to update.
+Run `scripts/mbb-sync.sh`. [UPDATING.md](../../UPDATING.md) holds the full process: conflict handling, version bumps, reinstalling the plugins, and rerunning `/setup-pstack`.
 
 ## opencode
 
