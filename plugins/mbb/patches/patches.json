@@ -6,5 +6,6 @@
   {"id": "not-a-human-experience-first", "file": "plugins/pstack/skills/principle-experience-first/SKILL.md", "before": null},
   {"id": "not-a-human-laziness", "file": "plugins/pstack/skills/principle-laziness-protocol/SKILL.md", "before": null},
   {"id": "not-a-human-reader-load", "file": "plugins/pstack/skills/principle-minimize-reader-load/SKILL.md", "before": null},
+  {"id": "setup-mbb-defaults", "file": "plugins/pstack/skills/setup-pstack/SKILL.md", "before": "\n## Steps\n"},
   {"id": "setup-rn-bindings", "file": "plugins/pstack/skills/setup-pstack/SKILL.md", "before": null}
 ]

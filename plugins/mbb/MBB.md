@@ -8,6 +8,7 @@ This fork (`Moistbobo/open-pstack-mbb`) tracks `ericlitman/open-pstack` and adds
 |---|---|
 | `plugins/mbb/skills/` | Skills the `mbb` plugin ships (`mbb:<name>` in Claude Code) |
 | `plugins/mbb/agents/bigbro.md` | Claude Code `bigbro` agent, an alias for `poteto-agent` |
+| `plugins/mbb/MBB-SETUP.md` | My default model sheet. `/setup-pstack` seeds a new device from it (see the `setup-mbb-defaults` fence) |
 | `plugins/mbb/patches/` | Fence bodies and `patches.json` (target file and anchor for each fence) |
 | `plugins/mbb/opencode/` | opencode support: `install.sh`, opencode-format agents, and the `pstack-opencode` mapping skill |
 | `scripts/mbb-patch.py` | `apply` writes the fences; `check` verifies them (runs in `bun run static`) |
@@ -32,6 +33,7 @@ Each fence is `<!-- mbb:begin <id> -->` … `<!-- mbb:end <id> -->`. Edit the bo
 | `poteto-principles` | `poteto-mode/SKILL.md`, end of Principles | Index entries for the three mbb principles |
 | `opening-a-pr` | `playbooks/opening-a-pr.md`, before Readiness | Repo rule over the Conventional Commits default, PR template authority, `CLOSES:` ticket link, UI evidence, `## How to test` |
 | `not-a-human-*` | `principle-experience-first`, `principle-laziness-protocol`, `principle-minimize-reader-load` | "Related:" link to `mbb:principle-not-a-human` |
+| `setup-mbb-defaults` | `setup-pstack/SKILL.md`, before Steps | Seeds a missing model sheet from `MBB-SETUP.md` instead of the catalog role defaults |
 | `setup-rn-bindings` | `setup-pstack/SKILL.md`, step 12 | Offers to wire the create-rn-worktree bindings |
 
 Other upstream-owned files this fork edits (resolve these by hand on conflict):
