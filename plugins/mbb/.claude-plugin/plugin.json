@@ -1,7 +1,7 @@
 {
   "name": "mbb",
   "displayName": "mbb",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Personal skills layered on open-pstack: ui-evidence, queue-drain, create-rn-worktree, authoring-a-ticket, explain-diff, three extra principles, and the bigbro alias.",
   "author": {
     "name": "Moistbobo"

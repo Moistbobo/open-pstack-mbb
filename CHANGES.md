@@ -3,6 +3,12 @@
 Open Pstack lands on green: Mergify merges a ready PR to main once verify and exact-head live-gate pass and no review thread is unresolved, and a workflow resolves Unfret's own threads. A PR that touches `.github/` or the Mergify config also waits for Unfret, and workflow changes require operator queueing.
 This port applies the Cursor → Claude Code substitutions in skill bodies. Earlier drafts left them flagged; this revision resolves them. A later pass added a Codex build that shares the same skills; see [Codex port](#codex-port) below.
 
+## 1.21.1-mbb.2 seeds /setup-pstack from MBB-SETUP.md
+
+Open Pstack 1.21.1-mbb.2 is the Moistbobo fork's next build on 1.21.0. Default roles and panels in the catalog are unchanged.
+
+**MBB defaults.** The mbb plugin (0.1.1) ships `MBB-SETUP.md`, a portable default model sheet. A fenced patch, `setup-mbb-defaults`, makes `/setup-pstack` seed a missing sheet from it instead of the catalog role defaults. An existing sheet is never overwritten unless the operator asks to use `MBB-SETUP.md`. Probes, confirmation, the smoke panel and readback still run.
+
 ## 1.21.1-mbb.1 supports OpenCode 2 and adds four OpenCode Go models
 
 Open Pstack 1.21.1-mbb.1 is the Moistbobo fork's build on 1.21.0. It keeps the Cursor pstack 0.15.36 sync. Default roles and panels are unchanged.

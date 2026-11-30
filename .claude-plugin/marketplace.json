@@ -9,7 +9,7 @@
       "name": "pstack",
       "source": "./plugins/pstack",
       "description": "if you want to go fast, go deep first. pstack helps you write less, but higher quality code. rigorous agent workflows you can parallelize with confidence.",
-      "version": "1.21.1-mbb.1",
+      "version": "1.21.1-mbb.2",
       "author": {
         "name": "Lauren Tan (original)"
       },
@@ -29,7 +29,7 @@
       "name": "mbb",
       "source": "./plugins/mbb",
       "description": "Personal skills layered on open-pstack (Moistbobo fork).",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "author": {
         "name": "Moistbobo"
       },
