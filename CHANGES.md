@@ -3,6 +3,16 @@
 Open Pstack lands on green: Mergify merges a ready PR to main once verify and exact-head live-gate pass and no review thread is unresolved, and a workflow resolves Unfret's own threads. A PR that touches `.github/` or the Mergify config also waits for Unfret, and workflow changes require operator queueing.
 This port applies the Cursor → Claude Code substitutions in skill bodies. Earlier drafts left them flagged; this revision resolves them. A later pass added a Codex build that shares the same skills; see [Codex port](#codex-port) below.
 
+## 1.21.1-mbb.1 supports OpenCode 2 and adds four OpenCode Go models
+
+Open Pstack 1.21.1-mbb.1 is the Moistbobo fork's build on 1.21.0. It keeps the Cursor pstack 0.15.36 sync. Default roles and panels are unchanged.
+
+**OpenCode 2 runner.** OpenCode 2.4.2 rejects `models <provider>`, `--pure`, `--variant` and an uppercase `--log-level`, and runs a lane through a shared background service that ignores the lane's config unless it gets `--standalone`. The adapter now lists all models in the preflight, passes `--standalone` and `--log-level error`, takes the effort as a `#variant` model suffix, and totals tokens itself when OpenCode omits `tokens.total`. A read-only lane measured on 2.4.2 could use only `glob`, `grep` and `read`.
+
+**OpenCode Go models.** `opencode-go/gpt-6-luna`, `deepseek-v4.1-flash`, `glm-5.3-flash` and `qwen3.8-flash` are registered with the `default` effort. An unregistered OpenCode model now runs with the `default` effort only.
+
+**Fork build.** The `-mbb` suffix marks a fork build above upstream 1.21.0 and below upstream's next release. `UPDATING.md` describes the sync process and these local divergences.
+
 ## 1.21.0 adds Grok as a parent harness
 
 Open Pstack 1.21.0 keeps the Cursor pstack 0.15.36 sync. Default roles and panels are unchanged.
