@@ -11,6 +11,7 @@ adapterSuite(opencode);
 const fixture = (name: string): string => readFileSync(join(import.meta.dir, "fixtures/opencode", name), "utf8");
 
 const MODEL = "opencode/deepseek-v4.1-flash-free";
+const GO_MODEL = "opencode-go/gpt-6-luna";
 const lane = (request: Partial<LaneRequest> = {}) => testLane({ provider: "opencode", model: MODEL, effort: "high", ...request });
 const run = (overrides: Partial<ModelRun>): ModelRun => ({ exitCode: 0, stdout: "", stderr: "", sidecar: null, ...overrides });
 const preflight = (exitCode: number, stdout: string, stderr = "", request: Partial<LaneRequest> = {}) =>
@@ -18,13 +19,13 @@ const preflight = (exitCode: number, stdout: string, stderr = "", request: Parti
 const event = (type: string, part: Record<string, unknown> = {}) => JSON.stringify({ type, timestamp: 1, sessionID: "ses_x", part });
 
 describe("opencode launch", () => {
-  it("runs the pinned model and variant with a fixed title and the ERROR log on stderr", () => {
+  it("runs standalone with the pinned model, its variant suffix, a fixed title and the error log on stderr", () => {
     expect(opencode.launch.argv(lane(), testFacts(opencode))).toEqual([
-      "run", "--pure", "--agent", "build", "--format", "json", "--title", "pstack-lane", "--print-logs", "--log-level", "ERROR",
-      "-m", MODEL, "--variant", "high",
+      "run", "--standalone", "--agent", "build", "--format", "json", "--title", "pstack-lane", "--print-logs", "--log-level", "error",
+      "-m", `${MODEL}#high`,
     ]);
-    expect(opencode.launch.argv(lane({ effort: "default", model: "openrouter/deepseek/deepseek-v4-pro" }), testFacts(opencode)))
-      .toEqual(["run", "--pure", "--agent", "build", "--format", "json", "--title", "pstack-lane", "--print-logs", "--log-level", "ERROR", "-m", "openrouter/deepseek/deepseek-v4-pro"]);
+    expect(opencode.launch.argv(lane({ effort: "default", model: GO_MODEL }), testFacts(opencode)))
+      .toEqual(["run", "--standalone", "--agent", "build", "--format", "json", "--title", "pstack-lane", "--print-logs", "--log-level", "error", "-m", GO_MODEL]);
   });
 
   it("allows bash, edit and write only for an opted-in writer, and refuses a bounded writer and efforts the family does not list", () => {
@@ -72,18 +73,21 @@ describe("opencode launch", () => {
 });
 
 describe("opencode preflight", () => {
-  it("asks the model's provider and passes only when the model is listed", () => {
-    expect(opencode.preflight.argv(lane(), null)).toEqual(["models", "opencode"]);
-    expect(opencode.preflight.argv(lane({ model: "openrouter/deepseek/deepseek-v4-pro" }), null)).toEqual(["models", "openrouter"]);
+  it("lists every model and passes only when the lane's model is listed", () => {
+    expect(opencode.preflight.argv(lane(), null)).toEqual(["models"]);
+    expect(preflight(0, fixture("models-v2-opencode-go.txt"), "", { model: GO_MODEL, effort: "default" }))
+      .toEqual({ kind: "passed", evidence: `model ${GO_MODEL} listed` });
     expect(preflight(0, fixture("models-opencode-gate-env.txt"))).toEqual({ kind: "passed", evidence: `model ${MODEL} listed` });
-    expect(preflight(0, fixture("models-opencode-gate-env.txt"), "", { model: "opencode/deepseek-v4.1-flash" }))
+    expect(preflight(0, fixture("models-opencode-gate-env.txt"), "", { model: "opencode/deepseek-v4.1-flash", effort: "default" }))
       .toEqual({ kind: "unavailable-model" });
   });
 
-  it("reads Provider not found as unauthenticated and a model with no provider as unavailable", () => {
-    expect(preflight(1, "", fixture("models-openrouter-no-key.stderr.txt"), { model: "openrouter/deepseek/deepseek-v4-pro" }))
+  it("reads a provider absent from the list as unauthenticated and a model with no provider as unavailable", () => {
+    expect(preflight(0, fixture("models-opencode-gate-env.txt"), "", { model: "openrouter/deepseek/deepseek-v4-pro", effort: "default" }))
       .toEqual({ kind: "unauthenticated" });
-    expect(preflight(0, fixture("models-opencode-gate-env.txt"), "", { model: "deepseek-v4.1-flash-free" }))
+    expect(preflight(0, fixture("models-v2-opencode-go.txt"), "", { model: "opencode-go/kimi-k3", effort: "default" }))
+      .toEqual({ kind: "unavailable-model" });
+    expect(preflight(0, fixture("models-opencode-gate-env.txt"), "", { model: "deepseek-v4.1-flash-free", effort: "default" }))
       .toEqual({ kind: "unavailable-model" });
   });
 
@@ -115,6 +119,17 @@ describe("opencode parse", () => {
     expect(paid.kind === "complete" ? paid.metadata.costUsd : null).toBeCloseTo(0.0013435786, 12);
     expect(opencode.proof).toMatchObject({ report: "absent" });
     expect(opencode.proof.matches(lane(), MODEL)).toBe(false);
+  });
+
+  it("totals the tokens itself when OpenCode 2 reports no total", () => {
+    const stdout = [
+      event("step_start"), event("text", { text: "ok" }),
+      event("step_finish", { reason: "stop", cost: 0, tokens: { input: 3, output: 12, reasoning: 12, cache: { read: 0, write: 1292 } } }),
+    ].join("\n");
+    expect(opencode.parse(run({ stdout }), lane())).toMatchObject({
+      kind: "complete",
+      metadata: { usage: { inputTokens: 3, outputTokens: 12, reasoningTokens: 12, cacheCreationInputTokens: 1292, totalTokens: 1319 } },
+    });
   });
 
   it("joins the last step's texts in order and ignores text from earlier steps", () => {

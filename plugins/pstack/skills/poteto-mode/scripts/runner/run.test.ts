@@ -2236,9 +2236,9 @@ emit(${JSON.stringify(event("step_finish", { reason: "stop", tokens: { total: 5,
       costUsd: 0.75,
       preflight: { status: "passed", evidence: `model ${MODEL} listed` },
     });
-    const args = ["run", "--pure", "--agent", "build", "--format", "json", "--title", "pstack-lane", "--print-logs", "--log-level", "ERROR", "-m", MODEL, "--variant", "max"];
+    const args = ["run", "--standalone", "--agent", "build", "--format", "json", "--title", "pstack-lane", "--print-logs", "--log-level", "error", "-m", `${MODEL}#max`];
     expect(saved.argv.slice(1)).toEqual(args);
-    expect(saved.preflight.argv.slice(1)).toEqual(["models", "opencode"]);
+    expect(saved.preflight.argv.slice(1)).toEqual(["models"]);
     expect(JSON.parse(readFileSync(input.outputPath, "utf8"))).toEqual({
       args,
       prompt: "Return the marker.",
@@ -2268,7 +2268,7 @@ emit(${JSON.stringify(event("step_finish", { reason: "stop", tokens: { total: 5,
   });
 
   for (const [name, model, models, status, exitCode] of [
-    ["a provider with no login", "openrouter/deepseek/deepseek-v4-pro", `console.error("\\u001b[91m\\u001b[1mError: \\u001b[0mProvider not found: openrouter"); process.exit(1);`, "unauthenticated", 77],
+    ["a provider with no login", "openrouter/deepseek/deepseek-v4-pro", LIST, "unauthenticated", 77],
     ["an unlisted model", "opencode/deepseek-v4.1-flash", LIST, "unavailable-model", 69],
   ] as const) {
     it(`classifies ${name} before any model call`, async () => {
