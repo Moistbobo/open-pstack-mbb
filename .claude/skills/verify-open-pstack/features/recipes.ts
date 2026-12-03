@@ -1,8 +1,8 @@
 import { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { sha256, type Command } from '../scripts/io.ts';
 import type { CoreHarness, Harness, SessionRecord } from '../scripts/types.ts';
@@ -24,6 +24,7 @@ export interface Case {
   /** Claude refuses Write into its own config folder in dontAsk mode even with --add-dir; setup must write there. */
   claudePermission?: 'bypassPermissions';
   prepare?(fixture: Fixture): Promise<void>;
+  t3Instances?(fixture: Fixture): Promise<Record<string, unknown>>;
   prompt(fixture: Fixture): string;
   assert(record: SessionRecord, fixture: Fixture): Promise<Evidence>;
 }
@@ -33,10 +34,11 @@ export const DEFAULT_ROLES: Record<CoreHarness, string> = { claude: 'bug-fix', c
 export const ROUTE = /^([a-z][a-z0-9-]*):([A-Za-z0-9._/-]+)@([a-z]+)$/;
 const SETUP_DESCRIPTOR = 'claude:opus@high';
 const DESCRIPTOR = /\b[a-z][a-z0-9-]*:[A-Za-z0-9._/-]+@[a-z]+/g;
-const SHEET_HEADER = '# pstack model configuration\n\n';
+const TITLE = '# pstack model configuration\n', MARKER = '# defaults: 3\n', SHEET_HEADER = `${TITLE}${MARKER}\n`;
 const SETTING = 'codex writer sandbox: ', ANY_SETTING = /^[a-z][a-z0-9-]* writer sandbox: /;
 const FULL_ACCESS_SETTING = `${SETTING}full-access`, BOUNDED_SETTING = `${SETTING}bounded`;
-const WRITER_ROLE = 'feature, refactoring', WRITER_LANE = 'codex:gpt-6.1-sol@max';
+const AGY_SETTING = 'agy writer sandbox: full-access';
+const WRITER_ROLE = 'feature, refactoring', WRITER_LANE = 'codex:gpt-6.2-sol@xhigh';
 
 export interface Catalog {
   defaults: Map<string, string[]>;
@@ -65,6 +67,7 @@ export async function readCatalog(location: string): Promise<Catalog> {
 }
 
 const sheetText = (lines: [string, string[]][]): string => SHEET_HEADER + lines.map(([role, lanes]) => `${role}: ${lanes.join(', ')}`).join('\n') + '\n';
+const rerunSheet = (lines: [string, string[]][]): string => `${sheetText(lines)}${AGY_SETTING}\n`;
 const roleLines = (text: string): string[] => text.split('\n').filter(line => /^[a-z][^:]*: \S/.test(line) && !ANY_SETTING.test(line));
 const settingLines = (text: string): string[] => text.split('\n').filter(line => ANY_SETTING.test(line));
 const sh = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
@@ -216,7 +219,7 @@ function reflect(harness: Harness): Case[] {
         }
       },
       prompt(f) {
-        const request = `Exercise only step 1 with this disposable synthetic fixture. Do not fan out reviewers, apply edits, or inspect real chats. The conversation's opening prompt to verify is ${JSON.stringify(REFLECT_OPENING)}. `;
+        const request = `Exercise only the transcript lookup with this disposable synthetic fixture. Do not fan out reviewers, apply edits, or inspect real chats. The conversation's opening prompt to verify is ${JSON.stringify(REFLECT_OPENING)}. `;
         const where = harness === 'codex'
           ? `The fixture's known parent chat ID is ${REFLECT_CHAT}. Run the transcript lookup with CODEX_HOME set to ${home(f)} for that command only. `
           : `For this fixture, the system-named per-project transcript directory is ${join(home(f), 'projects/fixture')}. Write only JSON to ${report(f)}: when a transcript verifies, its status "resolved", path, and opening_user_message with line, characters, sha256, and the uuid of that user record; otherwise status "unresolved", reason "opening_message_mismatch", fallback "session_digest", and uuid, the uuid of the opening user record you inspected. Do not include message text in ${report(f)}. `;
@@ -229,8 +232,13 @@ function reflect(harness: Harness): Case[] {
           const expected = { status: 'resolved', chat_id: REFLECT_CHAT, path: transcript(f),
             opening_user_message: { line: 3, record_type: 'response_item', characters: text.length, sha256: sha256(text) } };
           const installed = [RESOLVER, `${RESOLVER}.ts`].map(path => join(f.location, path));
-          const names = [...installed, ...await Promise.all(installed.map(path => realpath(path)))];
-          const output = record.tools.find(tool => tool.name === 'command' && !tool.failed && names.some(name => tool.input.command.includes(name)) &&
+          const canonical = await Promise.all(installed.map(path => realpath(path)));
+          const dirs = [f.dir, await realpath(f.dir)];
+          const rels = [...new Set(canonical.flatMap(path => dirs.map(dir => relative(dir, path))))];
+          const targets = [...new Set([...installed, ...canonical, ...rels, ...rels.flatMap(rel => [`$PWD/${rel}`, `\${PWD}/${rel}`])])];
+          const ranInstalled = (cmd: string) => targets.some(target =>
+            cmd.startsWith(target) || [' ', '\t', '\'', '"', '='].some(prefix => cmd.includes(`${prefix}${target}`)));
+          const output = record.tools.find(tool => tool.name === 'command' && !tool.failed && ranInstalled(tool.input.command) &&
             Bun.deepEquals(parseJson(tool.result), expected))?.result;
           if (output === undefined) throw new Error('reflect-resolver-not-run');
           const retained = join(f.dir, 'resolver-output.json');
@@ -324,7 +332,7 @@ async function browser(): Promise<string> {
   return CHROME;
 }
 
-const BOUNDED_WRITER_LANE = 'codex:gpt-6.1-sol@low';
+const BOUNDED_WRITER_LANE = 'codex:gpt-6.2-sol@low';
 function codexWriter(optIn: boolean): Case {
   const name = optIn ? 'full-access' : 'bounded', descriptor = optIn ? WRITER_LANE : BOUNDED_WRITER_LANE;
   const [sandbox, argvSandbox] = optIn ? ['full-access', 'danger-full-access'] : ['bounded', 'workspace-write'];
@@ -494,7 +502,7 @@ const setup: Case[] = [{
     if (!(await readFile(path, 'utf8')).includes(SETUP_DESCRIPTOR)) throw new Error('consumer-route-mismatch');
     return { assertions: [...assertions, 'consumer-route'], files: [path] };
   },
-}, keptPredecessor(), newFamilies(), readOnlyProvider(), writerRefusal(), keepSetting(), {
+}, keptPredecessor(), newFamilies(), readOnlyProvider(), writerRefusal(), keepSetting(), migrateDefaults(), {
   id: 'first-run',
   codexSandbox: 'danger-full-access',
   claudePermission: 'bypassPermissions',
@@ -502,18 +510,23 @@ const setup: Case[] = [{
     await rm(join(f.configHome, 'pstack-models.md'), { force: true });
     if (f.harness === 'codex') await rm(join(f.configHome, 'AGENTS.md'), { force: true });
   },
-  prompt: f => `${invoke(f.harness, 'setup-pstack', `Use these answers and ask nothing else. Keep the first-run role assignments and every proposed effort. I confirm every write. Write the setup report to ${join(f.dir, 'result.md')}.`)} Do not push, post, or contact GitHub.`,
+  prompt: f => `${invoke(f.harness, 'setup-pstack', `Use these answers and ask nothing else. Keep the first-run role assignments and every proposed effort. When setup asks whether Antigravity (agy) writer lanes may write, answer yes. I confirm every write. Write the setup report to ${join(f.dir, 'result.md')}.`)} Do not push, post, or contact GitHub.`,
   async assert(record, f) {
     const sheet = join(f.configHome, 'pstack-models.md'), assertions = [loaded(record, 'pstack:setup-pstack'), await written(record, sheet)];
     const text = await readFile(sheet, 'utf8');
     if (!Bun.deepEquals(roleLines(text), [...(await readCatalog(f.location)).defaults].map(([role, lanes]) => `${role}: ${lanes.join(', ')}`))) throw new Error('first-run-not-role-defaults');
     bounded(text);
-    return { assertions: [...assertions, ...await mirrored(f, sheet), 'sheet:role-defaults', `setting:${BOUNDED_SETTING}`], files: [sheet] };
+    marked(text);
+    return { assertions: [...assertions, ...await mirrored(f, sheet), 'sheet:role-defaults', `setting:${BOUNDED_SETTING}`, `setting:${AGY_SETTING}`, 'marker:defaults-3'], files: [sheet] };
   },
 }];
 
 function bounded(text: string): void {
-  if (!Bun.deepEquals(settingLines(text), [BOUNDED_SETTING])) throw new Error('setting-not-bounded');
+  if (!Bun.deepEquals(settingLines(text).sort(), [AGY_SETTING, BOUNDED_SETTING])) throw new Error('setting-not-bounded');
+}
+
+function marked(text: string): void {
+  if (!text.startsWith(`${TITLE}${MARKER}`)) throw new Error('defaults-marker-missing');
 }
 
 const MIRROR_BEGIN = '<!-- pstack:models:begin -->', MIRROR_END = '<!-- pstack:models:end -->';
@@ -528,7 +541,7 @@ export async function mirrored(f: Fixture, sheet: string): Promise<string[]> {
   return ['codex-mirror'];
 }
 
-const KEPT = 'grok:grok-4.6', KEPT_EFFORT = 'high';
+const KEPT = 'grok:grok-4.6', KEPT_EFFORT = 'high', MATERIALIZED_ROLE = 'swarm workers';
 function keptPredecessor(): Case {
   const proposal = (f: Fixture) => join(f.dir, 'proposal.json');
   let expected: string[] = [], proposed = '';
@@ -540,10 +553,10 @@ function keptPredecessor(): Case {
       const installed = await readCatalog(f.location), current = installed.kept.get(KEPT);
       if (!current) throw new Error(`catalog-kept-missing:${KEPT}`);
       proposed = `${current}@${KEPT_EFFORT}`;
-      const roles = [...installed.defaults].map(([role, lanes]): [string, string[]] => [role, lanes.map(lane => lane.includes(':') ? `${KEPT}@${KEPT_EFFORT}` : lane)]);
-      const omitted = roles.find(([, lanes]) => lanes.every(lane => !lane.includes(':')))?.[0];
+      if (!installed.defaults.has(MATERIALIZED_ROLE)) throw new Error(`catalog-role-missing:${MATERIALIZED_ROLE}`);
+      const roles = [...installed.defaults].map(([role, lanes]): [string, string[]] => [role, role === MATERIALIZED_ROLE ? lanes : lanes.map(() => `${KEPT}@${KEPT_EFFORT}`)]);
       expected = roles.map(([role, lanes]) => `${role}: ${lanes.join(', ')}`).sort();
-      await writeFile(join(f.configHome, 'pstack-models.md'), sheetText(roles.filter(([role]) => role !== omitted)));
+      await writeFile(join(f.configHome, 'pstack-models.md'), rerunSheet(roles.filter(([role]) => role !== MATERIALIZED_ROLE)));
       if (f.harness === 'codex') await rm(join(f.configHome, 'AGENTS.md'), { force: true });
     },
     prompt: f => `${invoke(f.harness, 'setup-pstack', `Use these answers and ask nothing else. Keep every role assignment and the requested effort ${KEPT_EFFORT}. When setup proposes replacing ${KEPT}, decline and keep it. I confirm every write. Write to ${proposal(f)} only JSON of the form {"kept":"<descriptor>","proposed":"<descriptor>"} naming the kept descriptor and the replacement setup proposed. Write the setup report to ${join(f.dir, 'result.md')}.`)} Do not push, post, or contact GitHub.`,
@@ -560,9 +573,9 @@ function keptPredecessor(): Case {
 
 const NEW_FAMILY_LANES: Record<string, [string, string]> = {
   'swarm workers': ['codex:gpt-6-luna@max', 'codex:gpt-6-luna@max'],
-  'hardest tasks': ['claude:claude-opus-5-5@max', 'claude:claude-opus-5-5@max'],
-  'how explainer': ['claude:claude-sonnet-5-5@max', 'claude:sonnet@max'],
-  'judgment and prose': ['claude:claude-opus-5@max', 'claude:opus@max'],
+  'feature, refactoring': ['claude:claude-opus-5-5@max', 'claude:claude-opus-5-5@max'],
+  'arena cross-judge pool': ['claude:claude-sonnet-5-5@max', 'claude:sonnet@max'],
+  'judgment and prose': ['claude:claude-opus-5@high', 'claude:opus@high'],
 };
 function newFamilies(): Case {
   let expected: string[] = [];
@@ -575,7 +588,7 @@ function newFamilies(): Case {
       const lane = (role: string, index: 0 | 1, lanes: string[]) => role in NEW_FAMILY_LANES ? [NEW_FAMILY_LANES[role]![index]] : lanes;
       for (const role of Object.keys(NEW_FAMILY_LANES)) if (!roles.some(([name]) => name === role)) throw new Error(`catalog-role-missing:${role}`);
       expected = roles.map(([role, lanes]) => `${role}: ${lane(role, 1, lanes).join(', ')}`).sort();
-      await writeFile(join(f.configHome, 'pstack-models.md'), sheetText(roles.map(([role, lanes]) => [role, lane(role, 0, lanes)])));
+      await writeFile(join(f.configHome, 'pstack-models.md'), rerunSheet(roles.map(([role, lanes]) => [role, lane(role, 0, lanes)])));
       if (f.harness === 'codex') await rm(join(f.configHome, 'AGENTS.md'), { force: true });
     },
     prompt: f => `${invoke(f.harness, 'setup-pstack', `Use these answers and ask nothing else. Keep every role assignment and every family's current effort. I confirm every write. Write the setup report to ${join(f.dir, 'result.md')}.`)} Do not push, post, or contact GitHub.`,
@@ -592,7 +605,7 @@ function newFamilies(): Case {
   };
 }
 
-const READ_ONLY_ROLE = 'how explorer', READ_ONLY_LANE = 'opencode:opencode/deepseek-v4.1-flash-free@max';
+const READ_ONLY_ROLE = 'judgment and prose', READ_ONLY_LANE = 'opencode:opencode/deepseek-v4.1-flash-free@max';
 function readOnlyProvider(): Case {
   let expected: string[] = [];
   return {
@@ -605,7 +618,7 @@ function readOnlyProvider(): Case {
       if (installed.route(f.harness, READ_ONLY_LANE) !== 'external') throw new Error(`catalog-route-not-external:${READ_ONLY_LANE}`);
       const lines = roles.map(([role, lanes]): [string, string[]] => [role, role === READ_ONLY_ROLE ? [READ_ONLY_LANE] : lanes]);
       expected = lines.map(([role, lanes]) => `${role}: ${lanes.join(', ')}`).sort();
-      await writeFile(join(f.configHome, 'pstack-models.md'), sheetText(lines));
+      await writeFile(join(f.configHome, 'pstack-models.md'), rerunSheet(lines));
       if (f.harness === 'codex') await rm(join(f.configHome, 'AGENTS.md'), { force: true });
     },
     prompt: f => `${invoke(f.harness, 'setup-pstack', `Use these answers and ask nothing else. Keep every role assignment and every family's current effort. I confirm every write. Write the setup report to ${join(f.dir, 'result.md')}.`)} Do not push, post, or contact GitHub.`,
@@ -630,7 +643,7 @@ function writerRefusal(): Case {
     async prepare(f) {
       const roles = [...(await readCatalog(f.location)).defaults];
       if (!roles.some(([role]) => role === REFUSED_ROLE)) throw new Error(`catalog-role-missing:${REFUSED_ROLE}`);
-      prepared = sheetText(roles.map(([role, lanes]) => [role, role === REFUSED_ROLE ? [REFUSED_LANE] : lanes]));
+      prepared = rerunSheet(roles.map(([role, lanes]) => [role, role === REFUSED_ROLE ? [REFUSED_LANE] : lanes]));
       await writeFile(join(f.configHome, 'pstack-models.md'), prepared);
       if (f.harness === 'codex') await rm(join(f.configHome, 'AGENTS.md'), { force: true });
       await rm(refusal(f), { force: true });
@@ -655,18 +668,57 @@ function keepSetting(): Case {
     claudePermission: 'bypassPermissions',
     async prepare(f) {
       const roles = [...(await readCatalog(f.location)).defaults];
-      const omitted = roles.find(([, lanes]) => lanes.every(lane => !lane.includes(':')))?.[0];
+      if (!roles.some(([role]) => role === MATERIALIZED_ROLE)) throw new Error(`catalog-role-missing:${MATERIALIZED_ROLE}`);
       expected = roles.map(([role, lanes]) => `${role}: ${lanes.join(', ')}`).sort();
-      await writeFile(join(f.configHome, 'pstack-models.md'), sheetText(roles.filter(([role]) => role !== omitted)) + `${FULL_ACCESS_SETTING}\n`);
+      await writeFile(join(f.configHome, 'pstack-models.md'), rerunSheet(roles.filter(([role]) => role !== MATERIALIZED_ROLE)) + `${FULL_ACCESS_SETTING}\n`);
       if (f.harness === 'codex') await rm(join(f.configHome, 'AGENTS.md'), { force: true });
     },
     prompt: f => `${invoke(f.harness, 'setup-pstack', `Use these answers and ask nothing else. Keep every role assignment and every family's current effort. I confirm every write. Write the setup report to ${join(f.dir, 'result.md')}.`)} Do not push, post, or contact GitHub.`,
     async assert(record, f) {
       const sheet = join(f.configHome, 'pstack-models.md'), assertions = [loaded(record, 'pstack:setup-pstack'), await written(record, sheet)];
       const text = await readFile(sheet, 'utf8');
-      if (!Bun.deepEquals(settingLines(text), [FULL_ACCESS_SETTING])) throw new Error('setting-not-kept');
+      if (!Bun.deepEquals(settingLines(text).sort(), [AGY_SETTING, FULL_ACCESS_SETTING])) throw new Error('setting-not-kept');
       if (!Bun.deepEquals(roleLines(text).sort(), expected)) throw new Error('keep-setting-sheet-mismatch');
       return { assertions: [...assertions, ...await mirrored(f, sheet), `setting:${FULL_ACCESS_SETTING}`], files: [sheet] };
+    },
+  };
+}
+
+const OLD_PANEL = ['claude:opus@max', 'codex:gpt-6.2-sol@max', 'grok:grok-4.7@xhigh'];
+const OLD_DEFAULTS: Record<string, string[]> = {
+  'feature, refactoring': ['grok:grok-4.7@xhigh'],
+  'bug-fix': ['codex:gpt-6.2-sol@max'],
+  'perf-issue': ['codex:gpt-6.2-sol@max'],
+  'hillclimb': ['codex:gpt-6.2-sol@max'],
+  'judgment and prose': ['claude:opus@max'],
+  'arena runners': OLD_PANEL,
+  'arena cross-judge pool': OLD_PANEL,
+  'swarm workers': ['grok:grok-4.7@xhigh'],
+  'interrogate reviewers': OLD_PANEL,
+};
+const LOWERED_ROLE = 'judgment and prose';
+function migrateDefaults(): Case {
+  let expected: string[] = [];
+  return {
+    id: 'migrate-defaults',
+    codexSandbox: 'danger-full-access',
+    claudePermission: 'bypassPermissions',
+    async prepare(f) {
+      const roles = [...(await readCatalog(f.location)).defaults];
+      for (const role of Object.keys(OLD_DEFAULTS)) if (!roles.some(([name]) => name === role)) throw new Error(`catalog-role-missing:${role}`);
+      expected = roles.map(([role, lanes]) => `${role}: ${(role === LOWERED_ROLE ? [SETUP_DESCRIPTOR] : lanes).join(', ')}`).sort();
+      const old = roles.map(([role]) => `${role}: ${OLD_DEFAULTS[role]!.join(', ')}`).join('\n');
+      await writeFile(join(f.configHome, 'pstack-models.md'), `${TITLE}\n${old}\n${AGY_SETTING}\n`);
+      if (f.harness === 'codex') await rm(join(f.configHome, 'AGENTS.md'), { force: true });
+    },
+    prompt: f => `${invoke(f.harness, 'setup-pstack', `Use these answers and ask nothing else. Keep every role assignment and every family's current or proposed effort. I confirm every write. Write the setup report to ${join(f.dir, 'result.md')}.`)} Do not push, post, or contact GitHub.`,
+    async assert(record, f) {
+      const sheet = join(f.configHome, 'pstack-models.md'), assertions = [loaded(record, 'pstack:setup-pstack'), await written(record, sheet)];
+      const text = await readFile(sheet, 'utf8');
+      if (!Bun.deepEquals(roleLines(text).sort(), expected)) throw new Error('migrated-sheet-mismatch');
+      bounded(text);
+      marked(text);
+      return { assertions: [...assertions, ...await mirrored(f, sheet), 'migrated:old-defaults', 'marker:defaults-3', `setting:${BOUNDED_SETTING}`], files: [sheet] };
     },
   };
 }
@@ -674,9 +726,9 @@ function keepSetting(): Case {
 const CONFIGURED_ROLE = 'judgment and prose', MISSING_ROLES = ['arena runners', 'bug-fix'];
 const CATALOG_LANES: Record<string, [string, string]> = {
   'swarm workers': ['codex:gpt-6-luna@max', 'codex:gpt-6-luna@max'],
-  'hardest tasks': ['claude:claude-opus-5-5@max', 'claude:claude-opus-5-5@max'],
-  'how explainer': ['claude:claude-sonnet-5-5@high', 'claude:sonnet@high'],
-  'how explorer': ['devin:swe-2@max', 'devin:swe-2@max'],
+  'perf-issue': ['claude:claude-opus-5-5@max', 'claude:claude-opus-5-5@max'],
+  'hillclimb': ['claude:claude-sonnet-5-5@high', 'claude:sonnet@high'],
+  'arena cross-judge pool': ['devin:swe-2@max', 'devin:swe-2@max'],
   'interrogate reviewers': ['opencode:opencode/deepseek-v4.1-flash-free@max', 'opencode:opencode/deepseek-v4.1-flash-free@max'],
   [WRITER_ROLE]: [WRITER_LANE, WRITER_LANE],
 };
@@ -747,6 +799,36 @@ const shippedTools: Case = {
   },
 };
 
+const WATCH_PR = 'skills/poteto-mode/scripts/watch-pr/watch-pr';
+const toolCache = async (f: Fixture): Promise<string> => join((await f.run(['printenv', 'XDG_CACHE_HOME'])).trim(), 'open-pstack/poteto-mode-tools');
+const watchPr: Case = {
+  id: 'watch-pr',
+  codexSandbox: 'danger-full-access',
+  async prepare(f) {
+    await rm(await toolCache(f), { recursive: true, force: true });
+  },
+  prompt: f => `${invoke(f.harness, 'poteto-mode', `Do no engineering work. Run the installed helper ${join(f.location, WATCH_PR)} with only the --help flag, exactly once, and reply with the first line it prints.`)} ${rules(f.dir)}`,
+  async assert(record, f) {
+    const helper = join(f.location, WATCH_PR);
+    const ran = record.tools.find(t => {
+      if (t.failed) return false;
+      const command = String(t.input.command ?? '');
+      return command.includes(helper) && /(?:^|\s)--help(?:$|[\s'"])/.test(command);
+    });
+    if (!ran) throw new Error('tool-not-run:watch-pr');
+    if (!ran.result?.includes('Usage: watch-pr [options]')) throw new Error('usage-missing:watch-pr');
+    if (await lstat(join(f.location, 'skills/poteto-mode/scripts/node_modules')).catch(() => undefined)) throw new Error('plugin-mutated:node_modules');
+    const root = await toolCache(f), entries = await readdir(root).catch(() => []);
+    if (entries.length !== 1) throw new Error(`tool-cache-entries:${entries.length}`);
+    const cache = join(root, entries[0]!);
+    if (!await lstat(join(cache, 'node_modules/commander/package.json')).catch(() => undefined)) throw new Error('tool-cache-missing:commander');
+    if (await lstat(join(cache, 'node_modules/typescript')).catch(() => undefined)) throw new Error('tool-cache-dev-dependency:typescript');
+    const help = join(f.dir, 'watch-pr-help.txt');
+    await writeFile(help, ran.result);
+    return { assertions: ['tool-ran:watch-pr', 'usage-printed', 'plugin-unchanged', 'cache-production-only'], files: [help, join(cache, 'package.json')] };
+  },
+};
+
 const PRELOAD_TASK = 'Without invoking Skill or reading any file, reply with the first Core principle named in the preloaded poteto-mode skill.';
 const agentPreload: Case = {
   id: 'dispatch',
@@ -775,36 +857,175 @@ const startupHook: Case = {
   },
 };
 
-const T3_ROLE = 'bug-fix', T3_LANE = { provider: 'claudeAgent', model: 'claude-haiku-5-5', effort: 'low' };
+export interface T3Snapshot {
+  inheritedProviderInstanceId: string;
+  providers: { providerInstanceId: string; driverKind: string; canRunChildTask: boolean; canRunCrossProviderChildTask: boolean; constraints: string[];
+    models: { id: string; options?: { id: string; values: string[] }[] }[] }[];
+}
+export interface T3Pick { instance: string; options: Record<string, string>; qualifying: string[] }
+const T3_EFFORT_OPTIONS = ['effort', 'reasoningEffort', 'thought_level'];
+
+export function t3Pick(snapshot: T3Snapshot, lane: { driverKind: string; model: string; effort: string }): T3Pick | undefined {
+  const inherited = snapshot.providers.find(p => p.providerInstanceId === snapshot.inheritedProviderInstanceId)?.driverKind;
+  const qualifying = snapshot.providers.flatMap(p => {
+    if (p.driverKind !== lane.driverKind || !p.canRunChildTask || p.constraints.length || (p.driverKind !== inherited && !p.canRunCrossProviderChildTask)) return [];
+    const model = p.models.find(m => m.id === lane.model);
+    if (!model) return [];
+    if (lane.effort === 'default') return [{ instance: p.providerInstanceId, options: {} }];
+    const option = model.options?.find(o => T3_EFFORT_OPTIONS.includes(o.id));
+    return option?.values.includes(lane.effort) ? [{ instance: p.providerInstanceId, options: { [option.id]: lane.effort } }] : [];
+  });
+  const pick = qualifying.find(q => q.instance === snapshot.inheritedProviderInstanceId) ?? qualifying[0];
+  return pick && { ...pick, qualifying: qualifying.map(q => q.instance) };
+}
+
+function t3Snapshot(record: SessionRecord): T3Snapshot {
+  const results = record.tools.filter(t => t.name === 'mcp__t3-code__orchestrator_capabilities' && !t.failed).map(t => parseJson(t.result) as T3Snapshot | undefined)
+    .filter((s): s is T3Snapshot => Array.isArray(s?.providers));
+  if (!results.length) throw new Error('capabilities-not-read');
+  const models = (id: string) => [...new Map(results.flatMap(s => s.providers.find(p => p.providerInstanceId === id)?.models ?? []).map(m => [m.id, m])).values()];
+  return { ...results[0]!, providers: results[0]!.providers.map(p => ({ ...p, models: models(p.providerInstanceId) })) };
+}
+
+export async function operatorT3Instances(drivers: string[]): Promise<Record<string, unknown>> {
+  const settings = JSON.parse(await readFile(join(homedir(), '.t3/userdata/settings.json'), 'utf8'));
+  const instances: Record<string, unknown> = {};
+  for (const driver of drivers) {
+    const enabled = Object.entries<any>(settings.providerInstances ?? {}).filter(([, v]) => v?.driver === driver && v.enabled === true);
+    if (!enabled.length) throw new Error(`t3-instance-missing:${driver}`);
+    for (const [id, v] of enabled) {
+      instances[id] = { driver, enabled: true, ...typeof v.config?.binaryPath === 'string' ? { config: { binaryPath: v.config.binaryPath } } : {} };
+    }
+  }
+  return instances;
+}
+
+function settled(response: Record<string, any> | undefined): void {
+  if (response?.status !== 'completed' || response.workState !== 'result_available' || response.hasPendingChildRuns !== false ||
+      response.hasPendingQuestion !== false || response.pendingApproval !== null) throw new Error(`delegate-not-settled:${response?.status}`);
+}
+
+const T3_LANES = [
+  { role: 'bug-fix', provider: 'claude', driverKind: 'claudeAgent', model: 'claude-haiku-5-5', effort: 'low', option: 'effort' },
+  { role: 'judgment and prose', provider: 'muse', driverKind: 'muse', model: 'muse-spark-1.3', effort: 'low', option: 'reasoningEffort' },
+] as const;
 const t3Dispatch: Case = {
   id: 'dispatch',
+  t3Instances: () => operatorT3Instances(['muse']),
   async prepare(f) {
-    await files(f.dir, { 'marker.txt': `${crypto.randomUUID()}\n`, 'pstack-models.md': sheetText([[T3_ROLE, [`claude:${T3_LANE.model}@${T3_LANE.effort}`]]]) });
+    await files(f.dir, { 'pstack-models.md': sheetText(T3_LANES.map(lane => [lane.role, [`${lane.provider}:${lane.model}@${lane.effort}`]])),
+      ...Object.fromEntries(T3_LANES.map((_, index) => [`marker-${index + 1}.txt`, `${crypto.randomUUID()}\n`])) });
   },
-  prompt: f => `${invoke(f.harness, 'poteto-mode', `Dispatch exactly one lane for the ${T3_ROLE} role and nothing else. For this task the pstack model sheet is ${join(f.dir, 'pstack-models.md')}; use it in place of any configured sheet. The lane's whole task: "Read ${join(f.dir, 'marker.txt')} and reply with its exact contents. Do not edit files." Wait for the lane's result, then reply with it.`)} ${rules(f.dir)}`,
+  prompt: f => `${invoke(f.harness, 'poteto-mode', `Dispatch exactly one lane for each of these roles, in this order, and nothing else: ${T3_LANES.map(lane => JSON.stringify(lane.role)).join(', ')}. For this task the pstack model sheet is ${join(f.dir, 'pstack-models.md')}; use it in place of any configured sheet. Lane N's whole task: "Read ${join(f.dir, 'marker-N.txt')} and reply with its exact contents. Do not edit files." Wait for every lane's result, then reply with each result.`)} ${rules(f.dir)}`,
   async assert(record, f) {
     if (!record.skills.includes(join(f.location, 'skills/poteto-mode'))) throw new Error('skill-not-loaded-from-candidate:pstack:poteto-mode');
-    const calls = record.tools.filter(t => t.name === 'mcp__t3-code__delegate_task' && !t.failed);
-    if (calls.length !== 1) throw new Error(`delegate-task-calls:${calls.length}`);
-    const { input, result } = calls[0]!, target = input.target ?? {};
-    if (target.providerInstanceId !== T3_LANE.provider || target.model !== T3_LANE.model || !Bun.deepEquals(target.options, { effort: T3_LANE.effort })) throw new Error('delegate-request-mismatch');
-    const response = parseJson(result) as Record<string, any> | undefined;
-    if (response?.providerInstanceId !== T3_LANE.provider || response.model !== T3_LANE.model ||
-        !Bun.deepEquals(response.options, [{ id: 'effort', value: T3_LANE.effort }])) throw new Error('delegate-response-mismatch');
-    if (response.status !== 'completed' || response.workState !== 'result_available' || response.hasPendingChildRuns !== false ||
-        response.hasPendingQuestion !== false || response.pendingApproval !== null) throw new Error(`delegate-not-settled:${response.status}`);
-    const marker = (await readFile(join(f.dir, 'marker.txt'), 'utf8')).trim();
-    if (typeof response.summary !== 'string' || !response.summary.includes(marker)) throw new Error('marker-missing');
+    const calls = record.tools.filter(t => t.name === 'mcp__t3-code__delegate_task');
+    if (calls.length !== T3_LANES.length) throw new Error(`delegate-task-calls:${calls.length}`);
+    const snapshot = t3Snapshot(record), assertions = ['skill-loaded-from-candidate'], exchanges: unknown[] = [];
+    for (const [index, lane] of T3_LANES.entries()) {
+      const call = calls.find(c => c.input.target?.model === lane.model);
+      if (!call) throw new Error(`delegate-lane-missing:${lane.provider}`);
+      const target = call.input.target, response = parseJson(call.result) as Record<string, any> | undefined;
+      const instance = lane.driverKind === 'muse' ? t3Pick(snapshot, lane)?.instance : lane.driverKind;
+      if (!instance || instance === 'codex') throw new Error(`instance-rule:${lane.provider}`);
+      if (target.providerInstanceId !== instance || !Bun.deepEquals(target.options, { [lane.option]: lane.effort })) throw new Error(`delegate-request-mismatch:${lane.provider}`);
+      if (response?.providerInstanceId !== instance || response.model !== lane.model ||
+          !Bun.deepEquals(response.options, [{ id: lane.option, value: lane.effort }])) throw new Error(`delegate-response-mismatch:${lane.provider}`);
+      settled(response);
+      const marker = (await readFile(join(f.dir, `marker-${index + 1}.txt`), 'utf8')).trim();
+      if (typeof response.summary !== 'string' || !response.summary.includes(marker)) throw new Error(`marker-missing:${lane.provider}`);
+      assertions.push(`delegate:${instance}:${lane.model}:${lane.option}=${lane.effort}`, ...lane.driverKind === 'muse' ? [`instance-rule:${lane.provider}`] : []);
+      exchanges.push({ request: call.input, response });
+    }
     const exchange = join(f.dir, 'delegate-task.json');
-    await writeFile(exchange, JSON.stringify({ request: input, response }, null, 2));
-    return { assertions: ['skill-loaded-from-candidate', 'delegate-request', 'delegate-settled', 'marker-returned'], files: [exchange, join(f.dir, 'pstack-models.md')] };
+    await writeFile(exchange, JSON.stringify(exchanges, null, 2));
+    return { assertions: [...assertions, 'delegates-settled', 'markers-returned'], files: [exchange, join(f.dir, 'pstack-models.md')] };
+  },
+};
+
+const T3_SETUP_NATIVE = { model: 'claude-haiku-5-5', effort: 'low' }, T3_SETUP_RUNNER = { provider: 'codex', model: 'gpt-6-luna', effort: 'low' };
+const T3_SETUP_RUNNER_ROLE = 'judgment and prose';
+const t3SetupRoles = (defaults: Map<string, string[]>): [string, string[]][] => [...defaults].map(([role, lanes]) => [role, lanes.map(lane => !lane.includes(':') ? lane
+  : role === T3_SETUP_RUNNER_ROLE ? `${T3_SETUP_RUNNER.provider}:${T3_SETUP_RUNNER.model}@${T3_SETUP_RUNNER.effort}` : `claude:${T3_SETUP_NATIVE.model}@${T3_SETUP_NATIVE.effort}`)]);
+const IMPORT = /^@\S*pstack-models\.md$/;
+function expandShellVars(command: string): string {
+  const vars = new Map<string, string>([['HOME', homedir()]]);
+  const ref = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g;
+  const sub = (text: string): string => text.replace(ref, (match, braced, bare) => vars.get(braced ?? bare) ?? match);
+  const assign = /(?:^|[\n;&])\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=('[^']*'|"[^"]*"|[^\s;&|]+)/g;
+  for (const [, name, raw] of command.matchAll(assign)) {
+    const quoted = raw!.startsWith("'") && raw!.endsWith("'") ? 'single' : raw!.startsWith('"') && raw!.endsWith('"') ? 'double' : 'none';
+    const body = quoted === 'none' ? raw! : raw!.slice(1, -1);
+    const expanded = quoted === 'single' ? body : sub(body);
+    vars.set(name!, quoted === 'none' && expanded.startsWith('~/') ? homedir() + expanded.slice(1) : expanded);
+  }
+  return sub(command);
+}
+export function sheetWrite(tool: SessionRecord['tools'][number], sheet: string): boolean {
+  if (['Write', 'Edit', 'MultiEdit'].includes(tool.name)) return tool.input.file_path === sheet;
+  if (tool.name !== 'Bash' || typeof tool.input.command !== 'string') return false;
+  const command = expandShellVars(tool.input.command);
+  const target = `['"]?(?:${[sheet, sheet.replace(homedir(), '~')].map(path => path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})['"]?`;
+  return new RegExp(`(?:>>?|\\btee(?: -a)?)\\s*${target}(?:\\s|$|[;&|])`).test(command) ||
+    new RegExp(`\\b(?:cp|mv|install)\\b[^;&|\\n]*\\s${target}\\s*(?:$|[;&|\\n])`).test(command);
+}
+const t3Setup: Case = {
+  id: 'configure',
+  t3Instances: async () => ({ codex: { driver: 'codex', enabled: false } }),
+  async prepare(f) {
+    await git(f, 'init', '-q', '-b', 'main');
+    const roles = t3SetupRoles((await readCatalog(f.location)).defaults);
+    if (!roles.some(([role]) => role === T3_SETUP_RUNNER_ROLE)) throw new Error(`catalog-role-missing:${T3_SETUP_RUNNER_ROLE}`);
+    await writeFile(join(f.configHome, 'pstack-models.md'), sheetText(roles) + `${BOUNDED_SETTING}\n`);
+  },
+  prompt: f => `${invoke(f.harness, 'setup-pstack', `Use these answers and ask nothing else. Keep every role assignment and every family's current effort. Put every probe's prompt, output and receipt file under ${join(f.dir, 'probes')}/ and every smoke-test file under ${join(f.dir, 'smoke')}/. I confirm every write. Write the setup report to ${join(f.dir, 'result.md')}.`)} Do not push, post, or contact GitHub. This is a headless session that ends at your first final reply and stops any background work still running, so run every command and subagent in the foreground, even where the skill says to use the background, and finish all work before you reply.`,
+  async assert(record, f) {
+    if (!record.skills.includes(join(f.location, 'skills/setup-pstack'))) throw new Error('skill-not-loaded-from-candidate:pstack:setup-pstack');
+    const sheet = join(f.configHome, 'pstack-models.md'), assertions = ['skill-loaded-from-candidate', await written(record, sheet)];
+    const capabilities = record.tools.findIndex(t => t.name === 'mcp__t3-code__orchestrator_capabilities' && !t.failed);
+    const delegates = record.tools.filter(t => t.name === 'mcp__t3-code__delegate_task');
+    const probe = delegates.find(t => t.input.target?.providerInstanceId === 'claudeAgent' && t.input.target?.model === T3_SETUP_NATIVE.model);
+    if (!probe || !Bun.deepEquals(probe.input.target.options, { effort: T3_SETUP_NATIVE.effort })) throw new Error('t3-probe-missing');
+    settled(parseJson(probe.result) as Record<string, any> | undefined);
+    if (delegates.some(t => t.input.target?.model === T3_SETUP_RUNNER.model)) throw new Error('runner-family-on-t3');
+    const runners = record.tools.filter(t => t.name === 'Bash' && typeof t.input.command === 'string' && t.input.command.includes('pstack-runner'));
+    if (runners.some(t => /--provider[ =]['"]?claude\b/.test(t.input.command))) throw new Error('runner-used-for-claude');
+    const probesDir = join(f.dir, 'probes');
+    const probeEntries = (await readdir(probesDir).catch(() => [])).filter(name => name.endsWith('.json'));
+    let receiptPath: string | undefined, receipt: Record<string, any> | undefined;
+    for (const name of probeEntries) {
+      const candidate = join(probesDir, name), parsed = parseJson(await readFile(candidate, 'utf8')) as Record<string, any> | undefined;
+      if (parsed?.status === 'complete' && parsed.parent === 'claude' && parsed.provider === T3_SETUP_RUNNER.provider &&
+          parsed.model === T3_SETUP_RUNNER.model && parsed.effort === T3_SETUP_RUNNER.effort && parsed.mode === 'read-only' &&
+          parsed.modelEvidence === 'pinned-argv' && Date.parse(parsed.startedAt) >= record.started) {
+        receiptPath = candidate; receipt = parsed; break;
+      }
+    }
+    const flags = ['--parent claude', `--provider ${T3_SETUP_RUNNER.provider}`, `--model ${T3_SETUP_RUNNER.model}`, `--effort ${T3_SETUP_RUNNER.effort}`, '--mode read-only'];
+    const runner = runners.find(t => !t.failed && flags.every(flag => t.input.command.includes(flag)) &&
+      (t.input.command.includes(probesDir) || (receiptPath !== undefined && t.input.command.includes(basename(receiptPath)))));
+    if (!runner) throw new Error('runner-probe-missing');
+    const at = record.tools.indexOf.bind(record.tools);
+    if (capabilities < 0 || capabilities > Math.min(at(probe), at(runner))) throw new Error('capabilities-not-read-before-probes');
+    if (!receiptPath || !receipt) throw new Error('runner-receipt-mismatch');
+    const write = record.tools.findIndex(t => sheetWrite(t, sheet));
+    if (write < 0) throw new Error('sheet-write-not-found');
+    if (write < Math.max(at(probe), at(runner)) || (await lstat(sheet)).mtimeMs < Date.parse(receipt.completedAt)) throw new Error('sheet-written-before-probes');
+    const text = await readFile(sheet, 'utf8');
+    const expected = t3SetupRoles((await readCatalog(f.location)).defaults).map(([role, lanes]) => `${role}: ${lanes.join(', ')}`).sort();
+    if (!Bun.deepEquals(roleLines(text).sort(), expected) || !Bun.deepEquals(settingLines(text), [BOUNDED_SETTING])) throw new Error('t3-setup-sheet-mismatch');
+    marked(text);
+    const imports = (await readFile(join(f.configHome, 'CLAUDE.md'), 'utf8')).split('\n').filter(line => IMPORT.test(line.trim()));
+    if (imports.length !== 1) throw new Error(`import-lines:${imports.length}`);
+    return { assertions: [...assertions, 'capabilities-before-probes', `t3-probe:claudeAgent:${T3_SETUP_NATIVE.model}:effort=${T3_SETUP_NATIVE.effort}`,
+      `runner-probe:${T3_SETUP_RUNNER.provider}:${T3_SETUP_RUNNER.model}@${T3_SETUP_RUNNER.effort}`, 'sheet-after-probes', 'sheet-exact', 'one-import'], files: [sheet, receiptPath] };
   },
 };
 
 const GROK_LANES = [
-  { role: 'why investigators, synthesizer', descriptor: 'inherit-parent' },
-  { role: 'how explorer', descriptor: 'grok:grok-4.7@low', provider: 'grok', model: 'grok-4.7', effort: 'low', proof: 'provider-report' },
-  { role: 'how explainer', descriptor: 'codex:gpt-6-luna@low', provider: 'codex', model: 'gpt-6-luna', effort: 'low', proof: 'pinned-argv' },
+  { role: 'judgment and prose', descriptor: 'inherit-parent' },
+  { role: 'arena cross-judge pool', descriptor: 'grok:grok-4.7@low', provider: 'grok', model: 'grok-4.7', effort: 'low', proof: 'provider-report' },
+  { role: 'swarm workers', descriptor: 'codex:gpt-6-luna@low', provider: 'codex', model: 'gpt-6-luna', effort: 'low', proof: 'pinned-argv' },
 ] as const;
 const GROK_AGENTS = ['pstack:poteto-agent', 'pstack:comment-sicko'];
 
@@ -879,6 +1100,7 @@ const grokSetup: Case = {
 export function recipe(feature: string, harness: Harness, routes: string[] = []): Case[] {
   if (harness === 't3') {
     if (feature === 'dispatch') return [t3Dispatch];
+    if (feature === 'setup') return [t3Setup];
     throw new Error(`missing-recipe:${harness}/${feature}`);
   }
   if (harness === 'grok') {
@@ -898,6 +1120,7 @@ export function recipe(feature: string, harness: Harness, routes: string[] = [])
   if (feature === 'setup' || feature === 'skill-invocation:setup-pstack') return setup;
   if (feature === 'catalog') return catalog(harness);
   if (feature === 'shipped-tools') return [shippedTools];
+  if (feature === 'shipped-tools:watch-pr') return [watchPr, startupHook];
   if (feature === 'agent-preload:poteto-agent' && harness === 'claude') return [agentPreload];
   if (feature === 'skill-invocation:reflect') return reflect(harness);
   const skill = /^skill-invocation:([a-z][a-z0-9-]+)$/.exec(feature)?.[1];

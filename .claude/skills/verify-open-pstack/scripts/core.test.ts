@@ -64,18 +64,18 @@ describe('registry and ownership', () => {
     expect(s.features).toContain('claude:agent-preload:poteto-agent');
     expect(s.features).not.toContain('codex:agent-preload:poteto-agent');
   });
-  test('only the T3 dispatch surfaces reach t3:dispatch, and self-test never adds a T3 session', () => {
-    const reach = (filename: string) => classify([{ filename }], registry).features.includes('t3:dispatch');
+  test('only the T3 surfaces reach t3:dispatch and t3:setup, and self-test never adds a T3 session', () => {
+    const reach = (filename: string) => classify([{ filename }], registry).features.filter(f => f.startsWith('t3:'));
     for (const filename of ['plugins/pstack/skills/poteto-mode/references/provider-dispatch.md', 'plugins/pstack/skills/poteto-mode/references/codex-tools.md',
       'plugins/pstack/skills/setup-pstack/SKILL.md', '.claude/skills/verify-open-pstack/features/recipes.ts',
-      '.claude/skills/verify-open-pstack/scripts/harness.ts', '.claude/skills/verify-open-pstack/scripts/doctor.ts']) expect(reach(filename)).toBe(true);
+      '.claude/skills/verify-open-pstack/scripts/harness.ts', '.claude/skills/verify-open-pstack/scripts/doctor.ts']) expect(reach(filename)).toEqual(['t3:dispatch', 't3:setup']);
     for (const filename of ['plugins/pstack/skills/poteto-mode/references/model-catalog.md', 'plugins/pstack/skills/poteto-mode/SKILL.md',
-      'plugins/pstack/hooks/hooks.json', '.claude/skills/verify-open-pstack/scripts/verify.ts']) expect(reach(filename)).toBe(false);
+      'plugins/pstack/hooks/hooks.json', '.claude/skills/verify-open-pstack/scripts/verify.ts']) expect(reach(filename)).toEqual([]);
     const r = receipt(true);
     expect(requiredHarnesses(r)).toEqual(['claude', 'codex']);
-    r.runFeatures = ['t3:dispatch'];
+    r.runFeatures = ['t3:dispatch', 't3:setup'];
     expect(requiredHarnesses(r)).toEqual(['claude', 'codex', 't3']);
-    expect(requiredFeatures(r, 't3')).toEqual(['dispatch']);
+    expect(requiredFeatures(r, 't3')).toEqual(['dispatch', 'setup']);
   });
   test('every runtime ownership permits naming both Grok features; assets, version-only manifests and non-runtime paths do not', () => {
     const reach = (file: ChangedFile) => classify([file], registry).features.filter(f => f.startsWith('grok:'));
@@ -202,10 +202,15 @@ describe('registry and ownership', () => {
     r.observations = r.observations.filter(o => o.harness !== 'claude');
     expect(() => completeEvidence(r)).toThrow('Missing/duplicate evidence: claude/project-skill');
   });
-  test('bootstrap changes require its shipped tool consumers, not the unrelated runner', () => {
-    const s = classify([{ filename: 'plugins/pstack/skills/poteto-mode/scripts/bootstrap.ts' }], registry);
-    expect(s.noRuntime).toBe(false);
-    expect(s.features).toEqual(withGrok(both('shipped-tools')));
+  test('watch-pr and its dependency bootstrap reach only the watch-pr tool case', () => {
+    const scripts = 'plugins/pstack/skills/poteto-mode/scripts/';
+    for (const [filename, feature] of [
+      ['bootstrap.ts', 'shipped-tools:watch-pr'], ['watch-pr/github.ts', 'shipped-tools:watch-pr'], ['watch-pr/watch-pr', 'shipped-tools:watch-pr'],
+      ['package.json', 'shipped-tools:watch-pr'], ['bun.lock', 'shipped-tools:watch-pr'], ['worktree-audit.sh', 'shipped-tools'],
+    ]) {
+      expect([filename, classify([{ filename: `${scripts}${filename}` }], registry).features]).toEqual([filename, withGrok(both(feature!))]);
+    }
+    for (const harness of HARNESSES) expect(recipe('shipped-tools:watch-pr', harness).map(c => c.id)).toEqual(['watch-pr', 'startup']);
   });
   test('the transcript resolver belongs to Reflect rather than unrelated shipped tools', () => {
     const path = 'plugins/pstack/skills/poteto-mode/scripts/resolve-codex-transcript.ts';
@@ -237,9 +242,9 @@ describe('registry and ownership', () => {
   });
   test('the shared recipe implementation reaches every implemented recipe and preserves project proof', () => {
     const path = '.claude/skills/verify-open-pstack/features/recipes.ts';
-    const expected = [...both('catalog', 'setup', 'runner', 'shipped-tools', 'hook:startup', 'project-skill', 'writers',
+    const expected = [...both('catalog', 'setup', 'runner', 'shipped-tools', 'shipped-tools:watch-pr', 'hook:startup', 'project-skill', 'writers',
       ...WRITER_PROVIDERS.map(provider => `writers:${provider}`),
-      ...registry.skills.map(skill => `skill-invocation:${skill}`)), 'claude:agent-preload:poteto-agent', 'grok:dispatch', 'grok:setup', 't3:dispatch'].sort();
+      ...registry.skills.map(skill => `skill-invocation:${skill}`)), 'claude:agent-preload:poteto-agent', 'grok:dispatch', 'grok:setup', 't3:dispatch', 't3:setup'].sort();
     for (const file of [{ filename: path }, { filename: 'docs/moved.md', previous_filename: path }]) {
       const s = classify([file], registry);
       expect(s.features).toEqual(expected);

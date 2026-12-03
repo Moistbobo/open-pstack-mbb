@@ -10,19 +10,22 @@ export const FAMILIES = [
     provider: "claude",
     model: "fable",
     efforts: UP_TO_MAX,
-    defaultEffort: "max",
+    defaultEffort: "medium",
     upstream: null,
     rolling: { revisionPrefix: "claude-fable-" },
   }),
   family({
     name: "sol",
-    label: "GPT-6.1 Sol",
+    label: "GPT-6.2 Sol",
     provider: "codex",
-    model: "gpt-6.1-sol",
-    efforts: UP_TO_ULTRA, // `codex debug models`, Codex CLI 0.159.0
-    defaultEffort: "max",
+    model: "gpt-6.2-sol",
+    efforts: UP_TO_ULTRA, // `codex debug models`, Codex CLI 0.172.0
+    defaultEffort: "xhigh",
     upstream: "gpt-5.6-sol-max",
-    predecessors: [{ model: "gpt-5.6-sol", efforts: UP_TO_ULTRA }],
+    predecessors: [
+      { model: "gpt-5.6-sol", efforts: UP_TO_ULTRA },
+      { model: "gpt-6.1-sol", efforts: UP_TO_ULTRA },
+    ],
   }),
   family({
     name: "grok",
@@ -40,7 +43,7 @@ export const FAMILIES = [
     provider: "claude",
     model: "opus",
     efforts: UP_TO_MAX,
-    defaultEffort: "max",
+    defaultEffort: "high",
     upstream: "opus",
     rolling: { revisionPrefix: "claude-opus-" },
   }),
@@ -55,12 +58,13 @@ export const FAMILIES = [
   }),
   family({
     name: "astra",
-    label: "GPT-6 Astra",
+    label: "GPT-6.2 Astra",
     provider: "codex",
-    model: "gpt-6-astra",
-    efforts: UP_TO_ULTRA, // `codex debug models`, Codex CLI 0.164.0
-    defaultEffort: "max",
+    model: "gpt-6.2-astra",
+    efforts: UP_TO_ULTRA, // `codex debug models`, Codex CLI 0.172.0
+    defaultEffort: "xhigh",
     upstream: null,
+    predecessors: [{ model: "gpt-6-astra", efforts: UP_TO_ULTRA }],
   }),
   family({
     name: "sonnet",
@@ -214,26 +218,47 @@ export const FAMILIES = [
     defaultEffort: "high",
     upstream: null,
   }),
+  family({
+    name: "muse-wonder-full-1.0",
+    label: "Muse Wonder Full 1.0",
+    provider: "muse",
+    model: "muse-wonder-full-1.0",
+    efforts: UP_TO_MAX,
+    defaultEffort: "xhigh",
+    upstream: null,
+  }),
+  family({
+    name: "terra",
+    label: "GPT-6.1 Terra",
+    provider: "codex",
+    model: "gpt-6.1-terra",
+    efforts: UP_TO_ULTRA, // `codex debug models`, Codex CLI 0.172.0
+    defaultEffort: "xhigh",
+    upstream: null,
+  }),
+  family({
+    name: "gemini-4-neon",
+    label: "Gemini 4 Neon (Antigravity)",
+    provider: "agy",
+    model: "gemini-4-neon",
+    // `agy models`, Antigravity CLI 1.5.21. There is no bare `gemini-4-neon` ID.
+    efforts: { low: "gemini-4-neon-low", medium: "gemini-4-neon-medium", high: "gemini-4-neon-high", xhigh: "gemini-4-neon-xhigh" },
+    defaultEffort: "high",
+    upstream: "gemini-4-neon-xhigh",
+  }),
 ] as const;
 export type FamilyName = (typeof FAMILIES)[number]["name"];
 
-const PANEL = ["opus", "sol", "grok"] as const;
 export const ROLE_DEFAULTS = [
-  { role: "feature, refactoring", lanes: ["grok"] },
+  { role: "feature, refactoring", lanes: ["opus"] },
   { role: "bug-fix", lanes: ["sol"] },
   { role: "perf-issue", lanes: ["sol"] },
   { role: "hillclimb", lanes: ["sol"] },
-  { role: "judgment and prose", lanes: ["opus"] },
-  { role: "hardest tasks", lanes: ["opus"] },
-  { role: "how explorer", lanes: ["grok"] },
-  { role: "how explainer", lanes: ["opus"] },
-  { role: "why investigators, synthesizer", lanes: ["inherit-parent"] },
-  { role: "reflect tooling, judgment, divergent, synthesizer", lanes: ["inherit-parent"] },
-  { role: "arena runners", lanes: PANEL },
-  { role: "arena cross-judge pool", lanes: PANEL },
-  { role: "swarm workers", lanes: ["grok"] },
-  { role: "architect runners", lanes: PANEL },
-  { role: "interrogate reviewers", lanes: PANEL },
+  { role: "judgment and prose", lanes: ["gemini-4-neon"] },
+  { role: "arena runners", lanes: ["gemini-4-neon", "astra", "fable"] },
+  { role: "arena cross-judge pool", lanes: ["gemini-4-neon", "fable", "astra"] },
+  { role: "swarm workers", lanes: ["opus"] },
+  { role: "interrogate reviewers", lanes: ["sol", "gemini-4-neon", "opus"] },
 ] as const satisfies readonly RoleDefault<FamilyName>[];
 
 export const RELEASED_PAIRS = [
@@ -259,6 +284,11 @@ export const RELEASED_PAIRS = [
   { pair: "cursor:gemini-3.7-flash", family: "gemini-3.7-flash" },
   { pair: "claude:claude-haiku-5-5", family: "haiku-5-5" },
   { pair: "codex:gpt-6-astra", family: "astra" },
+  { pair: "muse:muse-wonder-full-1.0", family: "muse-wonder-full-1.0" },
+  { pair: "codex:gpt-6.2-sol", family: "sol" },
+  { pair: "codex:gpt-6.2-astra", family: "astra" },
+  { pair: "codex:gpt-6.1-terra", family: "terra" },
+  { pair: "agy:gemini-4-neon", family: "gemini-4-neon" },
   { pair: "opencode:opencode-go/gpt-6-luna", family: "opencode-go-gpt-6-luna" },
   { pair: "opencode:opencode-go/deepseek-v4.1-flash", family: "opencode-go-deepseek-v4.1-flash" },
   { pair: "opencode:opencode-go/glm-5.3-flash", family: "opencode-go-glm-5.3-flash" },
